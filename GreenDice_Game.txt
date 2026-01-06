@@ -1,0 +1,128 @@
+// ==UserScript==
+// @name         CSGO Empire: Green Game Automator
+// @namespace    http://tampermonkey.net/
+// @version      4.1
+// @description  Automates betting based on countdown timer and specific site selectors.
+// @match        https://csgoempire.com/*
+// @grant        none
+// ==/UserScript==
+
+(async function() {
+    'use strict';
+
+    const delay = ms => new Promise(res => setTimeout(res, ms));
+    await delay(5000);
+
+    const CONFIG = {
+        waitRounds: 0,
+        targetProfit: 1.50,
+        stopLoss: 80.00,
+        baseBet: 0.10
+    };
+
+    let sessionLost = 0;
+    let nonDiceStreak = 0;
+    let isReadyToBet = true;
+
+    const getCountdown = () => document.querySelector('[data-testid="countdown-time"]');
+    const getBetInput = () => document.querySelector('input[placeholder="Enter bet amount..."]');
+    const getBonusBtn = () => document.querySelector('[data-testid="bet-button-bonus"]');
+
+    const wasLastRollBonus = () => {
+        const previousRolls = document.querySelectorAll('[data-testid="previous-rolls-item"]');
+        if (previousRolls.length === 0) return false;
+
+        const lastRoll = previousRolls[previousRolls.length - 1];
+        const childDiv = lastRoll.querySelector('div');
+        const win = childDiv && childDiv.className.includes('coin-bonus');
+        console.log("win: " + win);
+        return win
+    };
+
+    const getState = () => {
+        console.log("");
+    }
+
+    function setBetInput(input, amount) {
+        const text = String(amount);
+
+        try {
+            // Method 1: Native setter + input event (most reliable for Vue)
+            const nativeInputValueSetter = Object.getOwnPropertyDescriptor(
+                window.HTMLInputElement.prototype,
+                'value'
+            ).set;
+
+            input.focus();
+            nativeInputValueSetter.call(input, text);
+
+            // Vue's v-model listens to 'input' event
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            input.dispatchEvent(new Event('change', { bubbles: true }));
+
+            console.log(`✓ Bet amount set to: ${text}`);
+
+        } catch (e) {
+            // Fallback: Simple direct assignment
+            console.warn('Native setter failed, using fallback');
+            input.focus();
+            input.value = text;
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            input.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+    }
+
+    async function executeBetLogic() {
+        if (wasLastRollBonus()) {
+            sessionLost = 0;
+            nonDiceStreak = 0;
+        } else {
+            nonDiceStreak++;
+        }
+
+        if (nonDiceStreak >= CONFIG.waitRounds) {
+            let needed = (sessionLost + CONFIG.targetProfit) / 13;
+            let betAmount = Math.max(CONFIG.baseBet, Math.ceil(needed * 100) / 100);
+
+            if (sessionLost + betAmount > CONFIG.stopLoss) {
+                sessionLost = 0;
+                nonDiceStreak = 0;
+                return;
+            }
+
+            const input = getBetInput();
+            const btn = getBonusBtn();
+
+            if (input && btn) {
+                console.log("entering bet");
+                setBetInput(input, betAmount);
+                await delay(1000);
+
+                btn.click(); // UNCOMMENT TO ENABLE LIVE BETTING
+                sessionLost += betAmount;
+                console.log(`Betting ${betAmount} on Green. Streak: ${nonDiceStreak}`);
+            }
+        }
+    }
+
+    const observer = new MutationObserver(() => {
+        const timeText = getCountdown()?.textContent.trim();
+
+        if (timeText && timeText !== "0.00" && isReadyToBet) {
+            console.log("ready to bet");
+            isReadyToBet = false;
+            executeBetLogic();
+        }
+
+        if (timeText === "0.00") {
+            console.log("timer 0.00; rolling");
+            isReadyToBet = true;
+        }
+    });
+
+    const timerElement = getCountdown();
+    if (timerElement) {
+        observer.observe(timerElement, { childList: true, characterData: true, subtree: true });
+        console.log("timerElement observer created");
+    }
+})();
